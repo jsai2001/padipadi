@@ -352,6 +352,33 @@
       try { navigator.mediaSession.setActionHandler(a, f); } catch (e) { /* unsupported action */ }
     });
   }
+  // Save for offline: copies a playlist's clips into the "pp-audio" cache (read by sw.js).
+  const AUDIO_CACHE = "pp-audio";
+  const canSave = () => /^https?:$/.test(location.protocol) && "caches" in window;
+  const clipUrls = (cat) => cat.sentences.flatMap((s) =>
+    ["tas", "ta"].concat(s.te ? ["te"] : []).map((k) => new URL(`./audio/${s.id}.${k}.mp3`, location.href).href));
+  async function savedSet() {
+    const c = await caches.open(AUDIO_CACHE);
+    return new Set((await c.keys()).map((r) => r.url));
+  }
+  async function saveClips(urls, onProgress) {
+    const c = await caches.open(AUDIO_CACHE);
+    const have = await savedSet();
+    const todo = urls.filter((u) => !have.has(u));
+    let done = urls.length - todo.length, next = 0;
+    onProgress(done);
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (next < todo.length) {
+        const u = todo[next++];
+        try { const r = await fetch(u); if (r.ok) await c.put(u, r); } catch (e) { /* offline or missing: counted below */ }
+        onProgress(++done);
+      }
+    }));
+  }
+  async function removeClips(urls) {
+    const c = await caches.open(AUDIO_CACHE);
+    await Promise.all(urls.map((u) => c.delete(u)));
+  }
   // Listen home: playlists
   function viewListen() {
     const cats = audioCats();
@@ -398,6 +425,29 @@
     const tOnly = h("button", { type: "button", class: "chip-toggle", onclick: () => { S.settings.lTamilOnly = !S.settings.lTamilOnly; save(); lRefreshSteps(); lEmit(); } });
     const pauseBtns = ["short", "med", "long"].map((k) =>
       h("button", { type: "button", class: "seg", "data-k": k, onclick: () => { S.settings.lPause = k; save(); lRefreshSteps(); lEmit(); } }, k === "med" ? "Medium" : k[0].toUpperCase() + k.slice(1)));
+    const urls = canSave() ? clipUrls(cat) : [];
+    const mb = Math.max(1, Math.round(urls.length * 0.015));
+    const saveNote = h("span", { class: "small", role: "status" });
+    let saving = false, saved = false, alive = true;
+    const saveBtn = h("button", { type: "button", class: "chip-toggle", onclick: async () => {
+      if (saving) return;
+      if (saved) { await removeClips(urls); refreshSave(); return; }
+      saving = true;
+      saveBtn.disabled = true;
+      await saveClips(urls, (n) => { if (alive) saveNote.textContent = `Saving… ${Math.round((n / urls.length) * 100)}%`; });
+      saving = false;
+      saveBtn.disabled = false;
+      refreshSave();
+    } });
+    async function refreshSave() {
+      if (!alive || !canSave()) return;
+      const have = await savedSet();
+      const n = urls.filter((u) => have.has(u)).length;
+      saved = n === urls.length;
+      saveBtn.textContent = saved ? "✓ Saved offline" : "⬇ Save for offline";
+      saveBtn.setAttribute("aria-pressed", String(saved));
+      saveNote.textContent = saved ? "Tap to remove" : n ? `${n} of ${urls.length} clips saved · about ${mb} MB in total` : `About ${mb} MB`;
+    }
     const root = h("section", { class: "player", style: catVars(cat) },
       h("a", { class: "back", href: "#/listen" }, "← Playlists"),
       cover,
@@ -406,6 +456,7 @@
       h("div", { class: "stages" }, stages),
       h("div", { class: "prog" }, h("div", { class: "bar" }, bar), count),
       h("div", { class: "controls" }, shuf, icon("prev", "ctl", "Previous sentence", lPrev), playBtn, icon("next", "ctl", "Next sentence", () => lNext(false)), sleepBtn),
+      canSave() ? h("div", { class: "save-row" }, saveBtn, saveNote) : null,
       h("div", { class: "opts" },
         h("div", { class: "toggles" }, slowBtn, tOnly),
         h("div", { class: "segs", role: "group", "aria-label": "Pause length" }, h("span", { class: "small" }, "Pauses"), pauseBtns)));
@@ -439,8 +490,9 @@
       pauseBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === S.settings.lPause)));
     }
     lListeners.add(update);
-    cleanup = () => lListeners.delete(update);
+    cleanup = () => { alive = false; lListeners.delete(update); };
     update();
+    refreshSave();
     return root;
   }
   // Mini player: stays at the bottom while you browse other tabs

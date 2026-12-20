@@ -1,8 +1,9 @@
 // PadiPadi service worker: keeps the whole app on the device so it works offline.
 // `python3 build.py` rewrites VERSION from a hash of the SHELL files, so every content
 // change ships as a new cache and old caches are deleted on activate.
-const VERSION = "pp-1620553dc0";
+const VERSION = "pp-bbb45008bd";
 const FONT_CACHE = "pp-fonts";
+const AUDIO_CACHE = "pp-audio"; // Listen clips the user chose to save; survives app updates
 const SHELL = [
   "./",
   "./index.html",
@@ -32,7 +33,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== FONT_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== FONT_CACHE && k !== AUDIO_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -61,6 +62,17 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
+  // Listen audio: use a saved copy when there is one, otherwise the network (not stored
+  // unless the user pressed "Save for offline").
+  if (url.pathname.includes("/audio/")) {
+    event.respondWith(
+      caches.open(AUDIO_CACHE).then(async (cache) => {
+        const hit = await cache.match(url.href);
+        return hit ? withRange(hit, req) : fetch(req);
+      })
+    );
+    return;
+  }
 
   // App files: cache first (they are versioned as a set), network as a fallback.
   // Page loads fall back to the cached index.html, so any #/route opens offline.
@@ -73,3 +85,23 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+
+// <audio> asks for byte ranges; Safari refuses a full 200 answer to a range request.
+async function withRange(hit, req) {
+  const range = req.headers.get("range");
+  const m = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!m) return hit;
+  const buf = await hit.arrayBuffer();
+  const size = buf.byteLength;
+  let start = m[1] ? Number(m[1]) : 0;
+  let end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (!m[1] && m[2]) { start = Math.max(0, size - Number(m[2])); end = size - 1; }
+  return new Response(buf.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      "Content-Type": hit.headers.get("Content-Type") || "audio/mpeg",
+      "Content-Range": `bytes ${start}-${end}/${size}`,
+      "Content-Length": String(end - start + 1),
+    },
+  });
+}
