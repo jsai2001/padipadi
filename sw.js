@@ -1,7 +1,7 @@
 // PadiPadi service worker: keeps the whole app on the device so it works offline.
 // `python3 build.py` rewrites VERSION from a hash of the SHELL files, so every content
 // change ships as a new cache and old caches are deleted on activate.
-const VERSION = "pp-bbb45008bd";
+const VERSION = "pp-399aa931c4";
 const FONT_CACHE = "pp-fonts";
 const AUDIO_CACHE = "pp-audio"; // Listen clips the user chose to save; survives app updates
 const SHELL = [

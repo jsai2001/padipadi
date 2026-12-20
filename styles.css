@@ -472,3 +472,7 @@ body.has-mini main { padding-bottom: 5rem; }
 .save-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
 .save-row .small { opacity: 0.6; }
 .chip-toggle:disabled { opacity: 0.6; cursor: progress; }
+.find-hit { display: grid; gap: 0.3rem; }
+.find-cat { justify-self: start; font-size: 0.75rem; font-weight: 700; text-decoration: none; padding: 0.15rem 0.6rem; border-radius: 999px; background: linear-gradient(135deg, var(--c1), var(--c2)); color: #1e1b2e; }
+.builder-link { display: flex; align-items: center; gap: 0.8rem; text-decoration: none; }
+.find-ex { border-color: var(--border); background: var(--surface-2); color: var(--text); }

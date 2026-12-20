@@ -524,7 +524,7 @@
     if (cleanup) { cleanup(); cleanup = null; }
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    const tab = ["builder", "me", "listen"].includes(parts[0]) ? parts[0] : "learn";
+    const tab = parts[0] === "builder" ? "me" : ["me", "listen", "find"].includes(parts[0]) ? parts[0] : "learn";
     document.querySelectorAll(".tabbar a").forEach((a) => {
       if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -532,6 +532,7 @@
     let node;
     if (!parts.length) node = viewHome();
     else if (parts[0] === "builder") node = viewBuilder();
+    else if (parts[0] === "find") node = viewFind(parts[1] ? decodeURIComponent(parts[1]) : "");
     else if (parts[0] === "listen") node = parts[1] ? viewPlayer(parts[1]) : viewListen();
     else if (parts[0] === "me") node = viewMe();
     else if (parts[0] === "c" || parts[0] === "mix") {
@@ -663,7 +664,7 @@
     return out;
   }
 
-  function sentenceCard(s) {
+  function sentenceCard(s, opts) {
     const gloss = h("div", { class: "gloss-line", "aria-live": "polite" }, "Tap a word to see what it means.");
     const taWords = s.ta.split(" ");
     const tlWords = s.tl.split(" ");
@@ -693,7 +694,7 @@
         teLine(s),
         h("p", { class: "ta-line", lang: "ta" }, s.ta),
         tlLine(s.tl)),
-      h("div", { class: "sent-actions" }, speakBtn(s.ta), toggle),
+      h("div", { class: "sent-actions" }, opts && opts.clip ? [clipBtn(s, "ta", "🔊", "Play the Tamil"), clipBtn(s, "tas", "🐢", "Play the Tamil slowly")] : speakBtn(s.ta), toggle),
       words);
   }
 
@@ -1191,6 +1192,113 @@
   }
 
   // ---------- me: stats & settings ----------
+  // ---------- find: type English / Telugu / Tanglish, get the Tamil ----------
+  const STOP = new Set("a an the is are am was be been to of in on at for and or it its i you he she we they my me your our this that these those do does did can will would with so very just m s t ll re ve d".split(" "));
+  const enStem = (w) => (w.length > 4 && w.endsWith("ing") ? w.slice(0, -3) : w.length > 3 && w.endsWith("ed") ? w.slice(0, -2) : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+  const enTokens = (t) => (t.toLowerCase().match(/[a-z]+/g) || []).filter((w) => !STOP.has(w)).map(enStem);
+  const scriptTokens = (t) => t.split(/[\s,.!?;:()/\-+…"“”']+/).filter(Boolean);
+  const hasTe = (t) => /[\u0C00-\u0C7F]/.test(t);
+  const hasTa = (t) => /[\u0B80-\u0BFF]/.test(t);
+  // 1 for an exact word, 0.6 when one starts with the other (endings: ఆకలి / ఆకలిగా, hungry / hunger)
+  const tokHit = (q, words) => {
+    let best = 0;
+    for (const w of words) {
+      if (w === q) return 1;
+      if (best < 0.6 && Math.min(w.length, q.length) >= 3 && (w.startsWith(q) || q.startsWith(w))) best = 0.6;
+    }
+    return best;
+  };
+  let findIndex = null;
+  function buildFindIndex() {
+    findIndex = allVisibleSentences().map((s) => {
+      const taWords = scriptTokens(s.ta);
+      const glEn = new Set(), glTe = new Set();
+      taWords.forEach((w) => {
+        const g = DATA.glossary[w];
+        if (!g) return;
+        enTokens(g.m).forEach((x) => glEn.add(x));
+        if (g.te) scriptTokens(g.te).forEach((x) => glTe.add(x));
+      });
+      return { s, en: enTokens(s.en), tl: (s.tl.toLowerCase().match(/[a-z]+/g) || []), te: s.te ? scriptTokens(s.te) : [], ta: taWords, glEn: [...glEn], glTe: [...glTe] };
+    });
+  }
+  function findPhrases(query) {
+    const q = query.trim();
+    if (!q) return [];
+    if (!findIndex) buildFindIndex();
+    const lower = q.toLowerCase();
+    const latin = enTokens(q), latinRaw = (lower.match(/[a-z]+/g) || []);
+    const teQ = hasTe(q) ? scriptTokens(q).filter((w) => hasTe(w)) : [];
+    const taQ = hasTa(q) ? scriptTokens(q).filter((w) => hasTa(w)) : [];
+    const n = latin.length + teQ.length + taQ.length;
+    if (!n) return [];
+    const hits = [];
+    findIndex.forEach((e) => {
+      let total = 0, matched = 0;
+      latin.forEach((w, i) => {
+        const v = Math.max(tokHit(w, e.en) * 3, tokHit(latinRaw[i] || w, e.tl) * 2, tokHit(w, e.glEn) * 1.5);
+        if (v) { total += v; matched++; }
+      });
+      teQ.forEach((w) => { const v = Math.max(tokHit(w, e.te) * 3, tokHit(w, e.glTe) * 1.5); if (v) { total += v; matched++; } });
+      taQ.forEach((w) => { const v = tokHit(w, e.ta) * 3; if (v) { total += v; matched++; } });
+      if (!matched || (n >= 2 && matched < Math.ceil(n * 0.5))) return;
+      total += (matched / n) * 2;
+      if (e.s.en.toLowerCase().includes(lower) || (e.s.te && e.s.te.includes(q)) || e.s.ta.includes(q)) total += 4;
+      hits.push({ s: e.s, score: total - e.en.length * 0.05 });
+    });
+    return hits.sort((a, b) => b.score - a.score).slice(0, 20).map((x) => x.s);
+  }
+  const clipAudio = new Audio();
+  function clipBtn(s, kind, label, aria) {
+    return h("button", { type: "button", class: "icon-btn", "aria-label": aria, onclick: (e) => {
+      e.stopPropagation();
+      if (L.playing) lPause();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      clipAudio.onerror = () => { if (kind === "ta") speak(s.ta); else toast("Audio isn't available for this one."); };
+      clipAudio.src = `./audio/${s.id}.${kind}.mp3`;
+      clipAudio.play().catch(() => {});
+    } }, label);
+  }
+  function viewFind(initial) {
+    const results = h("div", { class: "stack", "aria-live": "polite" });
+    const input = h("input", { class: "search", type: "search", placeholder: "I'm hungry · ఆకలిగా ఉంది · enga poreenga", "aria-label": "Type a phrase in English, Telugu or Tanglish", autocomplete: "off", autocapitalize: "off" });
+    const examples = ["I'm hungry", "how much", "ఆకలి", "late", "I love you", "where is", "ఎంత"];
+    function run() {
+      const q = input.value;
+      results.replaceChildren();
+      history.replaceState(null, "", q.trim() ? `#/find/${encodeURIComponent(q.trim())}` : "#/find");
+      if (!q.trim()) {
+        results.append(h("div", { class: "card stack" },
+          h("p", { class: "muted" }, "Try one of these:"),
+          h("div", { class: "btn-row" }, examples.map((x) => h("button", { type: "button", class: "chip-toggle find-ex", onclick: () => { input.value = x; run(); } }, x)))));
+        return;
+      }
+      const hits = findPhrases(q);
+      if (!hits.length) {
+        results.append(h("div", { class: "card stack" },
+          h("p", {}, "No close phrase found."),
+          h("p", { class: "muted small" }, "Try fewer or simpler words, or the Telugu word. This searches the 1,894 phrases in the app. It doesn't translate new sentences.")));
+        return;
+      }
+      results.append(h("p", { class: "muted small" }, `${hits.length} closest phrase${hits.length === 1 ? "" : "s"}`));
+      hits.forEach((s) => {
+        const c = catById(s.cat);
+        results.append(h("div", { class: "find-hit", style: catVars(c) },
+          h("a", { class: "find-cat", href: `#/c/${c.id}` }, `${c.emoji} ${c.name}`),
+          sentenceCard(s, { clip: true })));
+      });
+    }
+    let timer;
+    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 120); });
+    input.value = initial;
+    run();
+    if (!initial && matchMedia("(hover: hover)").matches) setTimeout(() => input.focus(), 0);
+    return h("section", { class: "stack" },
+      h("div", { class: "hero" },
+        h("h1", {}, "Find a phrase 🔍"),
+        h("p", { class: "muted" }, "Type what you want to say in English, Telugu or Tanglish. You get the closest spoken Tamil, with audio.")),
+      input, results);
+  }
   function viewMe() {
     const mastered = Object.values(S.cards).filter((c) => c.b >= MASTERED).length;
     const setting = (label, control) => h("div", { class: "setting" }, h("span", { style: "font-weight:600" }, label), control);
@@ -1232,6 +1340,9 @@
               h("span", { class: "bar", style: "display:block;margin-top:0.25rem" }, h("span", { style: `width:${p.pct}%` }))),
             h("span", { class: "muted small" }, `${p.m}/${p.total}`));
         })),
+      h("a", { class: "card builder-link", href: "#/builder" },
+        h("span", { "aria-hidden": "true", style: "font-size:1.6rem" }, "🧩"),
+        h("span", {}, h("b", {}, "Sentence builder"), h("span", { class: "muted small", style: "display:block" }, "Pick who, what and when. See the verb change."))),
       installCard(),
       h("div", { class: "card" },
         h("h2", { style: "margin-bottom:0.4rem" }, "Settings"),
