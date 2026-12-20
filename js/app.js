@@ -273,6 +273,7 @@
   }
   function lStart(cat) {
     L.cat = cat;
+    L.shuffle = cat.id === "mix"; // "Shuffle all" starts shuffled; other playlists start in order
     L.list = L.shuffle ? shuffle(cat.sentences) : cat.sentences.slice();
     L.errors = 0;
     lLoad(0);
@@ -291,6 +292,8 @@
   }
   function lPlay() {
     if (!L.cat) return;
+    fPause();
+    bPause();
     L.playing = true;
     if (L.audio.getAttribute("src") && !L.audio.ended && L.audio.currentTime > 0) L.audio.play().catch(() => {});
     else runStep();
@@ -305,7 +308,14 @@
   }
   function lNext(finished) {
     if (finished) addXP(1); // one sentence heard
-    lLoad(L.i + 1);
+    if (L.shuffle && L.list.length > 1 && L.i === L.list.length - 1) {
+      // End of a shuffled pass: reshuffle everything for the next pass (never repeat the last one first).
+      const last = lCur();
+      const again = shuffle(L.cat.sentences);
+      if (again[0].id === last.id) again.push(again.shift());
+      L.list = again;
+      lLoad(0);
+    } else lLoad(L.i + 1);
     if (L.playing) { L.audio.removeAttribute("src"); runStep(); } else lEmit();
   }
   function lPrev() {
@@ -323,8 +333,14 @@
     L.shuffle = on;
     if (!L.cat) return;
     const cur = lCur();
-    L.list = on ? shuffle(L.cat.sentences) : L.cat.sentences.slice();
-    L.i = Math.max(0, L.list.findIndex((s) => s.id === cur.id));
+    if (on) {
+      // Shuffle the whole playlist; the sentence playing now stays first, everything else is random.
+      L.list = [cur].concat(shuffle(L.cat.sentences.filter((x) => x.id !== cur.id)));
+      L.i = 0;
+    } else {
+      L.list = L.cat.sentences.slice();
+      L.i = Math.max(0, L.list.findIndex((x) => x.id === cur.id));
+    }
     lEmit();
   }
   function lRefreshSteps() { // after changing pause length or Tamil-only
@@ -497,17 +513,41 @@
   }
   // Mini player: stays at the bottom while you browse other tabs
   const mini = document.getElementById("mini");
-  const miniBtn = h("button", { type: "button", class: "mini-btn", "aria-label": "Play", onclick: (e) => { e.stopPropagation(); L.playing ? lPause() : lPlay(); } });
+  const miniBtn = h("button", { type: "button", class: "mini-btn", "aria-label": "Play", onclick: (e) => { e.stopPropagation(); if (BQ.id && BQ.playing) { bPause(); } else if (F.id && (F.playing || !L.cat)) { F.playing ? fPause() : fPlay(F.id); } else { L.playing ? lPause() : lPlay(); } } });
   const miniEmoji = h("span", { class: "mini-emoji", "aria-hidden": "true" });
   const miniTa = h("b", { lang: "ta" });
   const miniSub = h("small", {});
   const miniOpen = h("a", { class: "mini-open", href: "#/listen" }, miniEmoji, h("span", { class: "mini-text" }, miniTa, miniSub));
   mini.append(miniOpen, miniBtn);
   function updateMini() {
-    const onPlayer = /^#\/listen\/./.test(location.hash);
-    mini.hidden = !L.cat || onPlayer;
+    const onPlayer = /^#\/(listen|boost)\/./.test(location.hash) || location.hash === "#/music";
+    const showBoost = BQ.id && BQ.playing;
+    const showFocus = !showBoost && F.id && (F.playing || !L.cat);
+    mini.hidden = (!L.cat && !F.id && !showBoost) || onPlayer;
     document.body.classList.toggle("has-mini", !mini.hidden);
-    if (!L.cat) return;
+    if (mini.hidden) return;
+    if (showBoost) {
+      const t = bItem();
+      miniOpen.href = `#/boost/${t.id}`;
+      miniEmoji.textContent = t.emoji;
+      miniTa.textContent = t.title;
+      miniSub.textContent = "Motivation";
+      setIcon(miniBtn, "pause");
+      miniBtn.setAttribute("aria-label", "Pause");
+      mini.style.cssText = catVars(t);
+      return;
+    }
+    if (showFocus) {
+      const t = fTrack();
+      miniOpen.href = "#/music";
+      miniEmoji.textContent = t.emoji;
+      miniTa.textContent = t.name;
+      miniSub.textContent = F.playing ? "Looping" : "Paused";
+      setIcon(miniBtn, F.playing ? "pause" : "play");
+      miniBtn.setAttribute("aria-label", F.playing ? "Pause" : "Play");
+      mini.style.cssText = catVars(t);
+      return;
+    }
     const s = lCur();
     miniOpen.href = `#/listen/${L.cat.id}`;
     miniEmoji.textContent = (catById(s.cat) || L.cat).emoji;
@@ -518,13 +558,242 @@
     mini.style.cssText = catVars(L.cat);
   }
   lListeners.add(updateMini);
+  // ---------- focus: background music loops for working ----------
+  // Synthesized by tools/gen_focus.py (no samples). One <audio loop> element, so it keeps
+  // playing with the screen locked. Tracks are saved for offline the first time they play.
+  const FOCUS_GROUPS = ["Focus", "Nature & noise", "Moods"];
+  const FOCUS = [
+    { g: 0, id: "calm", name: "Calm", emoji: "🌿", desc: "Slow pads and soft bells", colors: ["#99F6E4", "#0D9488"] },
+    { g: 0, id: "deepfocus", name: "Deep focus", emoji: "🎯", desc: "Low drone, a slow pulse", colors: ["#A5B4FC", "#3730A3"] },
+    { g: 0, id: "lofi", name: "Lo-fi", emoji: "☕", desc: "Warm keys, soft beat, vinyl dust", colors: ["#FDBA74", "#C2410C"] },
+    { g: 0, id: "electronic", name: "Electronic", emoji: "⚡", desc: "Steady pulse, deep and minimal", colors: ["#93C5FD", "#4F46E5"] },
+    { g: 0, id: "synthwave", name: "Synthwave", emoji: "🌆", desc: "Retro pulse and arpeggios", colors: ["#F0ABFC", "#7E22CE"] },
+    { g: 0, id: "piano", name: "Piano", emoji: "🎹", desc: "Solo piano for studying", colors: ["#E7E5E4", "#78716C"] },
+    { g: 0, id: "baroque", name: "Baroque", emoji: "🎼", desc: "Harpsichord patterns for study", colors: ["#FDE68A", "#92400E"] },
+    { g: 0, id: "jazz", name: "Jazz café", emoji: "🎷", desc: "Swing, walking bass, brushes", colors: ["#FCD34D", "#B45309"] },
+    { g: 0, id: "guitar", name: "Acoustic guitar", emoji: "🎸", desc: "Gentle fingerpicking", colors: ["#FDBA74", "#9A3412"] },
+    { g: 0, id: "harp", name: "Harp", emoji: "🪕", desc: "Slow, flowing strings", colors: ["#FBCFE8", "#9D174D"] },
+    { g: 0, id: "space", name: "Space ambient", emoji: "🪐", desc: "Wide, slow, weightless", colors: ["#C4B5FD", "#1E1B4B"] },
+    { g: 0, id: "indian", name: "South Indian", emoji: "🪈", desc: "Tanpura drone and a flute raga", colors: ["#FDE68A", "#B45309"] },
+    { g: 1, id: "thunder", name: "Thunderstorm", emoji: "⛈️", desc: "Rain with soft distant thunder", colors: ["#CBD5E1", "#334155"] },
+    { g: 1, id: "ocean", name: "Ocean", emoji: "🌊", desc: "Waves rolling in and out", colors: ["#67E8F9", "#0E7490"] },
+    { g: 1, id: "wind", name: "Wind", emoji: "🍃", desc: "A steady breeze with gusts", colors: ["#D9F99D", "#4D7C0F"] },
+    { g: 1, id: "crickets", name: "Night crickets", emoji: "🌌", desc: "A field at night", colors: ["#A5B4FC", "#1E3A8A"] },
+    { g: 1, id: "noise", name: "Brown noise", emoji: "📻", desc: "Deep, even sound that masks distractions", colors: ["#D6BCA0", "#78350F"] },
+    { g: 1, id: "pink", name: "Pink noise", emoji: "🎚️", desc: "Balanced, softer than white", colors: ["#FBCFE8", "#BE185D"] },
+    { g: 1, id: "white", name: "White noise", emoji: "📺", desc: "Bright, even hiss", colors: ["#E5E7EB", "#6B7280"] },
+    { g: 2, id: "happy", name: "Happy", emoji: "😊", desc: "Bright and bouncy", colors: ["#FDE68A", "#F59E0B"] },
+    { g: 2, id: "morning", name: "Morning", emoji: "🌅", desc: "Gentle and rising", colors: ["#FDE68A", "#EA580C"] },
+    { g: 2, id: "energetic", name: "Energetic", emoji: "🚀", desc: "Fast, driving, 140 BPM", colors: ["#FCA5A5", "#DC2626"] },
+    { g: 2, id: "chiptune", name: "Gaming", emoji: "🎮", desc: "Retro 8-bit and a steady beat", colors: ["#86EFAC", "#15803D"] },
+    { g: 2, id: "roadtrip", name: "Road trip", emoji: "🚗", desc: "Warm, upbeat strumming", colors: ["#FDBA74", "#0369A1"] },
+    { g: 2, id: "sad", name: "Sad", emoji: "😢", desc: "Slow, quiet piano", colors: ["#BFDBFE", "#1D4ED8"] },
+    { g: 2, id: "romantic", name: "Romantic", emoji: "💞", desc: "Warm keys and strings", colors: ["#FBCFE8", "#BE185D"] },
+    { g: 2, id: "dark", name: "Mysterious", emoji: "🌑", desc: "Low drones, distant bells", colors: ["#C4B5FD", "#312E81"] },
+    { g: 2, id: "cinematic", name: "Cinematic", emoji: "🎬", desc: "Big strings and slow hits", colors: ["#FDBA74", "#7C2D12"] },
+    { g: 2, id: "nostalgic", name: "Nostalgic", emoji: "🧸", desc: "Music box and tape", colors: ["#FED7AA", "#A16207"] },
+    { g: 2, id: "winter", name: "Cozy winter", emoji: "❄️", desc: "Soft bells and warm keys", colors: ["#BAE6FD", "#1E40AF"] },
+    { g: 2, id: "rainyjazz", name: "Rainy jazz", emoji: "☔", desc: "Jazz café with rain outside", colors: ["#93C5FD", "#1E3A8A"] },
+    { g: 2, id: "sleep", name: "Sleep", emoji: "🌙", desc: "Very slow and low", colors: ["#C7D2FE", "#1E1B4B"] },
+  ];
+  const F = { audio: new Audio(), id: null, playing: false, endAt: 0, timerMin: 0, timer: 0 };
+  F.audio.loop = true;
+  const fListeners = new Set();
+  const fEmit = () => { fListeners.forEach((f) => f()); updateMini(); };
+  const fTrack = () => FOCUS.find((t) => t.id === F.id);
+  function fPlay(id) {
+    if (L.playing) lPause();
+    bPause();
+    if (F.id !== id) {
+      F.id = id;
+      F.audio.src = `./audio/focus/${id}.mp3`;
+      if (canSave()) saveClips([new URL(F.audio.src, location.href).href], () => {}).catch(() => {});
+    }
+    F.playing = true;
+    F.audio.play().catch(() => { F.playing = false; fEmit(); toast("Couldn't play the music. Tap play again."); });
+    if ("mediaSession" in navigator) {
+      const t = fTrack();
+      navigator.mediaSession.metadata = new MediaMetadata({ title: t.name, artist: "PadiPadi", album: "Music", artwork: [{ src: "./icons/icon-512.png", sizes: "512x512", type: "image/png" }] });
+      navigator.mediaSession.playbackState = "playing";
+      try { navigator.mediaSession.setActionHandler("play", () => fPlay(F.id)); navigator.mediaSession.setActionHandler("pause", fPause); } catch (e) { /* unsupported */ }
+    }
+    fEmit();
+  }
+  function fPause() {
+    if (!F.playing) return;
+    F.playing = false;
+    F.audio.pause();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+    fEmit();
+  }
+  function fSetTimer(min) {
+    clearTimeout(F.timer);
+    F.timerMin = min;
+    F.endAt = min ? Date.now() + min * 6e4 : 0;
+    if (min) F.timer = setTimeout(() => { fPause(); F.endAt = 0; F.timerMin = 0; toast("⏰ Focus time is up"); fEmit(); }, min * 6e4);
+    fEmit();
+  }
+  function viewFocus() {
+    const status = h("p", { class: "muted small", role: "status" });
+    const nowBtn = icon("play", "ctl ctl-main focus-main", "Play", () => (F.playing ? fPause() : fPlay(F.id || FOCUS[0].id)));
+    const timerBtns = [[0, "No timer"], [25, "25 min"], [50, "50 min"], [90, "90 min"]].map(([m, label]) =>
+      h("button", { type: "button", class: "ftimer", onclick: () => fSetTimer(m), "data-m": String(m) }, label));
+    const cards = FOCUS.map((t) =>
+      h("button", { type: "button", class: "album focus-album", style: catVars(t), "data-id": t.id, onclick: () => (F.playing && F.id === t.id ? fPause() : fPlay(t.id)) },
+        h("span", { class: "album-emoji", "aria-hidden": "true" }, t.emoji),
+        h("span", { class: "album-text" }, h("b", {}, t.name), h("small", {}, t.desc)),
+        h("span", { class: "album-play", "aria-hidden": "true" }, "▶")));
+    function update() {
+      setIcon(nowBtn, F.playing ? "pause" : "play");
+      nowBtn.setAttribute("aria-label", F.playing ? "Pause" : "Play");
+      cards.forEach((c) => {
+        const on = c.dataset.id === F.id && F.playing;
+        c.classList.toggle("on", on);
+        c.querySelector(".album-play").textContent = on ? "❚❚" : "▶";
+        c.setAttribute("aria-pressed", String(on));
+      });
+      timerBtns.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.m) === F.timerMin)));
+      const min = F.endAt ? Math.max(1, Math.ceil((F.endAt - Date.now()) / 6e4)) : 0;
+      const t = fTrack();
+      status.textContent = F.playing ? `Playing ${t.name} on loop${F.endAt ? ` · stops in ${min} min` : " · until you stop it"}` : "Pick a sound. It loops until you stop it.";
+    }
+    fListeners.add(update);
+    const tick = setInterval(update, 30000);
+    cleanup = () => { fListeners.delete(update); clearInterval(tick); };
+    update();
+    return h("section", { class: "stack" },
+      h("div", { class: "hero" },
+        h("h1", {}, "Music 🎵"),
+        h("p", { class: "muted" }, "Background loops for working and for every mood. No ads, no videos, nothing to click on. It plays on a loop, even with the screen locked.")),
+      h("div", { class: "card stack focus-now" },
+        h("div", { class: "focus-row" }, nowBtn, status),
+        h("div", { class: "ftimers", role: "group", "aria-label": "Stop after" }, timerBtns)),
+      FOCUS_GROUPS.map((name, gi) => [h("h2", {}, name), h("div", { class: "album-grid" }, cards.filter((c, i) => FOCUS[i].g === gi))]),
+      h("p", { class: "muted small" }, "Each track is saved on your phone the first time you play it, so it works offline after that. Volume follows your phone's volume buttons."));
+  }
+  // ---------- motivation: a spoken script over a soft music bed ----------
+  // Made by tools/gen_motivation.py. Each audio has a .json with the start time of every
+  // paragraph, so the text can follow the voice like lyrics.
+  const BOOST_ALL = [
+    { id: "start", title: "I can't start", emoji: "🚀", desc: "Beat the fear of beginning", colors: ["#FDBA74", "#C2410C"] },
+    { id: "failed", title: "I failed", emoji: "🌱", desc: "Get back up after a bad result", colors: ["#BFDBFE", "#1D4ED8"] },
+    { id: "morning", title: "Morning kickstart", emoji: "🌅", desc: "Start the day on your terms", colors: ["#FDE68A", "#EA580C"] },
+    { id: "burnout", title: "I'm tired and burnt out", emoji: "🔋", desc: "Rest, recover, keep going", colors: ["#99F6E4", "#0F766E"] },
+    { id: "bigday", title: "Before a big moment", emoji: "🎤", desc: "Turn nerves into focus", colors: ["#C4B5FD", "#5B21B6"] },
+    { id: "compare", title: "I keep comparing myself", emoji: "🪞", desc: "Your lane, your timeline", colors: ["#FBCFE8", "#BE185D"] },
+    { id: "grind", title: "The late-night grind", emoji: "🌙", desc: "Stay locked in, finish strong", colors: ["#A5B4FC", "#312E81"] },
+    { id: "low", title: "I'm feeling low and stuck", emoji: "🕯️", desc: "One small step in the fog", colors: ["#E7E5E4", "#57534E"] },
+    { id: "money", title: "Money and career pressure", emoji: "📈", desc: "Build skill, steady progress", colors: ["#BBF7D0", "#15803D"] },
+    { id: "consistency", title: "When motivation dies", emoji: "🔁", desc: "Show up on the boring days", colors: ["#FED7AA", "#9A3412"] },
+  ];
+  // Only audios that build.py found generated (data.js "motivation": id -> minutes).
+  const BOOST = BOOST_ALL.filter((t) => (DATA.motivation || {})[t.id]).map((t) =>
+    Object.assign({}, t, { desc: `${t.desc} · ${DATA.motivation[t.id]} min` }));
+  const BQ = { audio: new Audio(), id: null, playing: false, meta: null };
+  const bListeners = new Set();
+  const bEmit = () => { bListeners.forEach((f) => f()); updateMini(); };
+  const bItem = () => BOOST.find((t) => t.id === BQ.id);
+  function bPause() {
+    if (!BQ.playing) return;
+    BQ.playing = false;
+    BQ.audio.pause();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+    bEmit();
+  }
+  function bPlay(id) {
+    if (L.playing) lPause();
+    fPause();
+    if (BQ.id !== id) {
+      BQ.id = id;
+      BQ.meta = null;
+      BQ.audio.src = `./audio/motivation/${id}.mp3`;
+      fetch(`./audio/motivation/${id}.json`).then((r) => r.json()).then((j) => { if (BQ.id === id) { BQ.meta = j; bEmit(); } }).catch(() => {});
+      if (canSave()) saveClips([new URL(BQ.audio.src, location.href).href, new URL(`./audio/motivation/${id}.json`, location.href).href], () => {}).catch(() => {});
+    }
+    BQ.playing = true;
+    BQ.audio.play().catch(() => { BQ.playing = false; bEmit(); toast("Couldn't play the audio. Tap play again."); });
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: bItem().title, artist: "PadiPadi", album: "Motivation", artwork: [{ src: "./icons/icon-512.png", sizes: "512x512", type: "image/png" }] });
+      navigator.mediaSession.playbackState = "playing";
+      try {
+        navigator.mediaSession.setActionHandler("play", () => bPlay(BQ.id));
+        navigator.mediaSession.setActionHandler("pause", bPause);
+        navigator.mediaSession.setActionHandler("seekbackward", () => { BQ.audio.currentTime = Math.max(0, BQ.audio.currentTime - 15); });
+        navigator.mediaSession.setActionHandler("seekforward", () => { BQ.audio.currentTime += 15; });
+      } catch (e) { /* unsupported */ }
+    }
+    bEmit();
+  }
+  BQ.audio.addEventListener("ended", () => { BQ.playing = false; bEmit(); });
+  BQ.audio.addEventListener("timeupdate", () => bListeners.forEach((f) => f()));
+  const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+  function viewMotivation() {
+    return h("section", { class: "stack" },
+      h("div", { class: "hero" },
+        h("h1", {}, "Motivation 💪"),
+        h("p", { class: "muted" }, "Pick what you're going through. About ten to fifteen minutes each: a calm voice over soft music, with the words on screen.")),
+      BOOST.length ? h("div", { class: "album-grid" }, BOOST.map((t) =>
+        h("a", { class: "album", href: `#/boost/${t.id}`, style: catVars(t) },
+          h("span", { class: "album-emoji", "aria-hidden": "true" }, t.emoji),
+          h("span", { class: "album-text" }, h("b", {}, t.title), h("small", {}, t.desc)),
+          h("span", { class: "album-play", "aria-hidden": "true" }, "▶"))))
+        : h("p", { class: "muted" }, "No audios yet. Run tools/gen_motivation.py, then python3 build.py."));
+  }
+  function viewBoost(id) {
+    const item = BOOST.find((t) => t.id === id);
+    if (!item) return viewNotFound();
+    if (BQ.id !== id) { BQ.id = id; BQ.meta = null; BQ.playing = false; BQ.audio.pause(); BQ.audio.src = `./audio/motivation/${id}.mp3`; fetch(`./audio/motivation/${id}.json`).then((r) => r.json()).then((j) => { if (BQ.id === id) { BQ.meta = j; bEmit(); } }).catch(() => {}); }
+    const lines = h("div", { class: "boost-lines", "aria-live": "off" });
+    const seek = h("input", { type: "range", class: "seek", min: "0", max: "1000", value: "0", "aria-label": "Seek", oninput: () => { if (BQ.audio.duration) BQ.audio.currentTime = (seek.value / 1000) * BQ.audio.duration; } });
+    const cur = h("span", { class: "small" }, "0:00");
+    const tot = h("span", { class: "small" }, "");
+    const playBtn = icon("play", "ctl ctl-main", "Play", () => (BQ.playing ? bPause() : bPlay(id)));
+    const back = h("button", { type: "button", class: "ctl ctl-sm skip", "aria-label": "Back 15 seconds", onclick: () => { BQ.audio.currentTime = Math.max(0, BQ.audio.currentTime - 15); } }, "−15");
+    const fwd = h("button", { type: "button", class: "ctl ctl-sm skip", "aria-label": "Forward 15 seconds", onclick: () => { BQ.audio.currentTime += 15; } }, "+15");
+    let shown = null, active = -1;
+    const root = h("section", { class: "player boost-player", style: catVars(item) },
+      h("a", { class: "back", href: "#/motivation" }, "← Motivation"),
+      h("div", { class: "player-title" }, h("b", {}, `${item.emoji} ${item.title}`), h("span", {}, item.desc)),
+      lines,
+      h("div", { class: "prog" }, seek, h("div", { class: "seek-times" }, cur, tot)),
+      h("div", { class: "controls boost-controls" }, back, playBtn, fwd));
+    function update() {
+      if (BQ.meta && shown !== BQ.meta) {
+        shown = BQ.meta;
+        lines.replaceChildren(...BQ.meta.paras.map((p) => h("p", { class: "boost-p" }, p.text)));
+        active = -1;
+      }
+      const t = BQ.audio.currentTime || 0;
+      if (shown) {
+        let idx = -1;
+        shown.paras.forEach((p, i) => { if (t >= p.t - 0.2) idx = i; });
+        if (idx !== active) {
+          active = idx;
+          [...lines.children].forEach((el, i) => el.classList.toggle("on", i === idx));
+          if (idx >= 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches) lines.children[idx].scrollIntoView({ block: "center", behavior: "smooth" });
+          else if (idx >= 0) lines.children[idx].scrollIntoView({ block: "center" });
+        }
+      }
+      const d = BQ.audio.duration || (shown && shown.duration) || 0;
+      seek.value = d ? String(Math.round((t / d) * 1000)) : "0";
+      cur.textContent = mmss(t);
+      tot.textContent = d ? mmss(d) : "";
+      setIcon(playBtn, BQ.playing ? "pause" : "play");
+      playBtn.setAttribute("aria-label", BQ.playing ? "Pause" : "Play");
+      root.classList.toggle("playing", BQ.playing);
+    }
+    bListeners.add(update);
+    cleanup = () => bListeners.delete(update);
+    update();
+    return root;
+  }
   // ---------- router ----------
   let cleanup = null;
   function render() {
     if (cleanup) { cleanup(); cleanup = null; }
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    const tab = parts[0] === "builder" ? "me" : ["me", "listen", "find"].includes(parts[0]) ? parts[0] : "learn";
+    const tab = parts[0] === "builder" ? "me" : parts[0] === "focus" ? "music" : parts[0] === "boost" ? "motivation" : ["me", "listen", "find", "music", "motivation"].includes(parts[0]) ? parts[0] : "learn";
     document.querySelectorAll(".tabbar a").forEach((a) => {
       if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -532,6 +801,9 @@
     let node;
     if (!parts.length) node = viewHome();
     else if (parts[0] === "builder") node = viewBuilder();
+    else if (parts[0] === "boost") node = viewBoost(parts[1]);
+    else if (parts[0] === "motivation") node = viewMotivation();
+    else if (parts[0] === "music" || parts[0] === "focus") node = viewFocus();
     else if (parts[0] === "find") node = viewFind(parts[1] ? decodeURIComponent(parts[1]) : "");
     else if (parts[0] === "listen") node = parts[1] ? viewPlayer(parts[1]) : viewListen();
     else if (parts[0] === "me") node = viewMe();
@@ -1253,6 +1525,8 @@
     return h("button", { type: "button", class: "icon-btn", "aria-label": aria, onclick: (e) => {
       e.stopPropagation();
       if (L.playing) lPause();
+      fPause();
+      bPause();
       if ("speechSynthesis" in window) speechSynthesis.cancel();
       clipAudio.onerror = () => { if (kind === "ta") speak(s.ta); else toast("Audio isn't available for this one."); };
       clipAudio.src = `./audio/${s.id}.${kind}.mp3`;

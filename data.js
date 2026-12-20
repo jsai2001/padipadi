@@ -20083,5 +20083,16 @@ window.PP_DATA = {
    "end": "தான்",
    "te": "స్నేహితుడు + ే"
   }
+ },
+ "motivation": {
+  "bigday": 15,
+  "burnout": 14,
+  "compare": 15,
+  "consistency": 14,
+  "failed": 14,
+  "grind": 14,
+  "money": 14,
+  "morning": 13,
+  "start": 14
  }
 };
