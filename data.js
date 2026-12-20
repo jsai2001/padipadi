@@ -20091,6 +20091,7 @@ window.PP_DATA = {
   "consistency": 14,
   "failed": 14,
   "grind": 14,
+  "low": 14,
   "money": 14,
   "morning": 13,
   "start": 14
