@@ -708,7 +708,8 @@ window.PP_DATA = {
      "te": "సంతోషంతో ఏడుపు వస్తోంది."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "sad",
@@ -1423,7 +1424,8 @@ window.PP_DATA = {
      "te": "నేను బాగానే ఉంటాను."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "regret",
@@ -2138,7 +2140,8 @@ window.PP_DATA = {
      "te": "నన్ను క్షమించు, మిత్రమా."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "surprise",
@@ -2853,7 +2856,8 @@ window.PP_DATA = {
      "te": "అస్సలు ఊహించలేదు!"
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "lust",
@@ -3561,7 +3565,8 @@ window.PP_DATA = {
      "te": "నన్ను తలుచుకుంటూ నిద్రపో."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "sex",
@@ -4269,7 +4274,8 @@ window.PP_DATA = {
      "te": "తాకే ముందు అడుగు."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "revenge",
@@ -4977,7 +4983,8 @@ window.PP_DATA = {
      "te": "నన్ను నువ్వు పైస్థాయిలో చూస్తావు."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "general",
@@ -5692,7 +5699,8 @@ window.PP_DATA = {
      "te": "సరేనా?"
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "politics",
@@ -6407,7 +6415,8 @@ window.PP_DATA = {
      "te": "అధికారం ప్రజల చేతుల్లోనే ఉంది."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "love",
@@ -7115,7 +7124,8 @@ window.PP_DATA = {
      "te": "నువ్వు నాకు ఎంత ముఖ్యమో నీకు తెలియదు."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "daily",
@@ -7823,7 +7833,8 @@ window.PP_DATA = {
      "te": "ట్యాంక్‌లో నీళ్ళు లేవు."
     }
    ],
-   "teCount": 99
+   "teCount": 99,
+   "audio": true
   },
   {
    "id": "questions",
@@ -8538,7 +8549,8 @@ window.PP_DATA = {
      "te": "ఎందుకు అలా చేశావు?"
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "numbers",
@@ -9253,7 +9265,8 @@ window.PP_DATA = {
      "te": "ప్రతి వారం."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "family",
@@ -9968,7 +9981,8 @@ window.PP_DATA = {
      "te": "నాన్నే నాకు డ్రైవింగ్ నేర్పించారు."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "food",
@@ -10683,7 +10697,8 @@ window.PP_DATA = {
      "te": "ఈరోజు రాత్రి బయట తిందాం."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "work",
@@ -11398,7 +11413,8 @@ window.PP_DATA = {
      "te": "అందరం కలిసి లంచ్‌కి వెళ్దాం."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "travel",
@@ -12113,7 +12129,8 @@ window.PP_DATA = {
      "te": "ఈరోజు చాలా ట్రాఫిక్."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "phone",
@@ -12828,7 +12845,8 @@ window.PP_DATA = {
      "te": "ఫోన్ ఎత్తు."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   },
   {
    "id": "slang",
@@ -13543,7 +13561,8 @@ window.PP_DATA = {
      "te": "నన్ను నమ్ము."
     }
    ],
-   "teCount": 100
+   "teCount": 100,
+   "audio": true
   }
  ],
  "glossary": {

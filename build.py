@@ -270,6 +270,8 @@ def build():
         c["sentences"] = load_sentences(c["id"])
         c["teCount"] = load_telugu(c["id"], c["sentences"])
         total += len(c["sentences"])
+        # Listen mode: a category is playable once every sentence has its Tamil clips.
+        c["audio"] = all((ROOT / "audio" / f"{s['id']}.{k}.mp3").exists() for s in c["sentences"] for k in ("ta", "tas"))
     glossary = load_glossary()
     hand = len(glossary)
     add_derived_words(cats, glossary)

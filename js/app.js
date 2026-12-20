@@ -9,7 +9,7 @@
   // ---------- saved state ----------
   const KEY = "padipadi-v1";
   const DEFAULTS = {
-    settings: { theme: "light", showTl: true, showTe: true, adult: false, goal: 50 },
+    settings: { theme: "light", showTl: true, showTe: true, adult: false, goal: 50, lTamilOnly: false, lSlow: true, lPause: "med" },
     xp: 0,
     days: {}, // day number -> XP earned that day
     streak: { count: 0, last: -1, best: 0 },
@@ -203,13 +203,276 @@
     applyTheme();
   });
 
+  // ---------- listen: passive audio, like a music player ----------
+  // Each sentence plays Telugu meaning -> Tamil slow -> Tamil normal, with silent gaps
+  // between. Gaps are real (silent) audio so the page keeps "playing" with the screen
+  // locked. Clips come from audio/<id>.{te,tas,ta}.mp3 (tools/gen_audio.py).
+  const PAUSES = { short: [500, 1000], med: [1200, 1800], long: [2200, 3200] }; // [between clips, between sentences] ms
+  const ICON = {
+    play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 6h2v12H6zM9.5 12L18 18V6z"/></svg>',
+    next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 6h2v12h-2zM14.5 12L6 6v12z"/></svg>',
+    shuffle: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+    moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>',
+  };
+  const icon = (name, cls, label, onclick) => {
+    const b = h("button", { type: "button", class: cls, "aria-label": label, onclick });
+    b.innerHTML = ICON[name];
+    return b;
+  };
+  const setIcon = (b, name) => { b.innerHTML = ICON[name]; };
+  const L = {
+    audio: new Audio(), cat: null, list: [], i: 0, steps: [], step: 0,
+    playing: false, shuffle: false, sleepMin: 0, sleepTimer: 0, errors: 0, silence: {},
+  };
+  L.audio.preload = "auto";
+  const lListeners = new Set();
+  const lEmit = () => lListeners.forEach((f) => f());
+  const lCur = () => L.list[L.i];
+  const audioCats = () => visibleCats().filter((c) => c.audio);
+  function listenCat(id) {
+    if (id === "mix") {
+      return {
+        id: "mix", name: "Shuffle all", ta: "கலவை", tl: "Kalavai", emoji: "🎧", colors: ["#C4B5FD", "#EC4899"], adult: false,
+        sentences: audioCats().flatMap((c) => c.sentences.map((s) => Object.assign({ cat: c.id }, s))),
+      };
+    }
+    const c = catById(id);
+    if (!c || !c.audio || (c.adult && !S.settings.adult)) return null;
+    return Object.assign({}, c, { sentences: c.sentences.map((s) => Object.assign({ cat: c.id }, s)) });
+  }
+  // A silent WAV of the right length (cached), used for the pauses.
+  function silenceUrl(ms) {
+    if (L.silence[ms]) return L.silence[ms];
+    const n = Math.round(ms * 8); // 8 kHz, 8-bit mono
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const str = (o, t) => { for (let k = 0; k < t.length; k++) v.setUint8(o + k, t.charCodeAt(k)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + n, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+    v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, "data"); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);
+    return (L.silence[ms] = URL.createObjectURL(new Blob([buf], { type: "audio/wav" })));
+  }
+  function stepsFor(s) {
+    const [clipGap, sentGap] = PAUSES[S.settings.lPause] || PAUSES.med;
+    const out = [];
+    const clip = (kind) => out.push({ kind, url: `./audio/${s.id}.${kind}.mp3` });
+    const gap = (ms) => out.push({ kind: "gap", url: silenceUrl(ms) });
+    if (!S.settings.lTamilOnly && s.te) { clip("te"); gap(clipGap); }
+    if (S.settings.lSlow) { clip("tas"); gap(clipGap); }
+    clip("ta"); gap(sentGap);
+    return out;
+  }
+  function lLoad(i) {
+    L.i = (i + L.list.length) % L.list.length;
+    L.steps = stepsFor(lCur());
+    L.step = 0;
+    updateMediaSession();
+  }
+  function lStart(cat) {
+    L.cat = cat;
+    L.list = L.shuffle ? shuffle(cat.sentences) : cat.sentences.slice();
+    L.errors = 0;
+    lLoad(0);
+    L.audio.pause();
+    L.playing = false;
+    L.audio.removeAttribute("src");
+    lEmit();
+  }
+  function runStep() {
+    const st = L.steps[L.step];
+    if (!st) { lNext(true); return; }
+    L.audio.src = st.url;
+    const p = L.audio.play();
+    if (p && p.catch) p.catch(() => { if (L.playing) { L.playing = false; lEmit(); toast("Couldn't play the audio. Tap play again."); } });
+    lEmit();
+  }
+  function lPlay() {
+    if (!L.cat) return;
+    L.playing = true;
+    if (L.audio.getAttribute("src") && !L.audio.ended && L.audio.currentTime > 0) L.audio.play().catch(() => {});
+    else runStep();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+    lEmit();
+  }
+  function lPause() {
+    L.playing = false;
+    L.audio.pause();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+    lEmit();
+  }
+  function lNext(finished) {
+    if (finished) addXP(1); // one sentence heard
+    lLoad(L.i + 1);
+    if (L.playing) { L.audio.removeAttribute("src"); runStep(); } else lEmit();
+  }
+  function lPrev() {
+    // Past the first 3 seconds of a sentence, "previous" restarts it.
+    lLoad(L.step > 0 || L.audio.currentTime > 3 ? L.i : L.i - 1);
+    if (L.playing) { L.audio.removeAttribute("src"); runStep(); } else lEmit();
+  }
+  L.audio.addEventListener("ended", () => { if (!L.playing) return; L.errors = 0; L.step++; runStep(); });
+  L.audio.addEventListener("error", () => {
+    if (!L.playing || !L.audio.getAttribute("src")) return;
+    if (++L.errors > 6) { lPause(); toast("Audio files not found for this playlist."); return; }
+    L.step++; runStep();
+  });
+  function lSetShuffle(on) {
+    L.shuffle = on;
+    if (!L.cat) return;
+    const cur = lCur();
+    L.list = on ? shuffle(L.cat.sentences) : L.cat.sentences.slice();
+    L.i = Math.max(0, L.list.findIndex((s) => s.id === cur.id));
+    lEmit();
+  }
+  function lRefreshSteps() { // after changing pause length or Tamil-only
+    if (!L.cat) return;
+    const kind = (L.steps[L.step] || {}).kind;
+    L.steps = stepsFor(lCur());
+    const k = L.steps.findIndex((x) => x.kind === kind);
+    L.step = k < 0 ? 0 : k;
+  }
+  function lSleep(min) {
+    clearTimeout(L.sleepTimer);
+    L.sleepMin = min;
+    if (min) L.sleepTimer = setTimeout(() => { lPause(); L.sleepMin = 0; lEmit(); toast("😴 Sleep timer: paused"); }, min * 6e4);
+    lEmit();
+  }
+  function updateMediaSession() {
+    if (!("mediaSession" in navigator) || !L.cat) return;
+    const s = lCur();
+    const c = catById(s.cat) || L.cat;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: s.ta, artist: s.te || s.en, album: `PadiPadi · ${c.name}`,
+      artwork: [{ src: "./icons/icon-512.png", sizes: "512x512", type: "image/png" }],
+    });
+    [["play", lPlay], ["pause", lPause], ["nexttrack", () => lNext(false)], ["previoustrack", lPrev]].forEach(([a, f]) => {
+      try { navigator.mediaSession.setActionHandler(a, f); } catch (e) { /* unsupported action */ }
+    });
+  }
+  // Listen home: playlists
+  function viewListen() {
+    const cats = audioCats();
+    const open = (id) => () => {
+      const cat = listenCat(id);
+      if (!L.cat || L.cat.id !== id) { lStart(cat); }
+      lPlay(); // inside the tap, so browsers allow audio
+    };
+    const total = cats.reduce((n, c) => n + c.sentences.length, 0);
+    return h("section", { class: "stack" },
+      h("div", { class: "hero" },
+        h("h1", {}, "Listen 🎧"),
+        h("p", { class: "muted" }, "Put it on in the background. You hear the Telugu meaning, then the Tamil slowly, then at normal speed.")),
+      cats.length ? h("a", { class: "album album-wide", href: "#/listen/mix", style: "--c1:#7c3aed;--c2:#ec4899", onclick: open("mix") },
+        h("span", { class: "album-emoji", "aria-hidden": "true" }, "🎧"),
+        h("span", { class: "album-text" }, h("b", {}, "Shuffle all"), h("small", {}, `${total} sentences · ${cats.length} playlists`)),
+        h("span", { class: "album-play", "aria-hidden": "true" }, "▶")) : null,
+      cats.length ? h("h2", {}, "Playlists") : h("p", { class: "muted" }, "No audio yet. Run tools/gen_audio.py, then python3 build.py."),
+      h("div", { class: "album-grid" }, cats.map((c) =>
+        h("a", { class: "album", href: `#/listen/${c.id}`, style: catVars(c), onclick: open(c.id) },
+          h("span", { class: "album-emoji", "aria-hidden": "true" }, c.emoji),
+          h("span", { class: "album-text" }, h("b", {}, c.name), h("small", {}, `${c.sentences.length} sentences`)),
+          h("span", { class: "album-play", "aria-hidden": "true" }, "▶")))));
+  }
+  // Full-screen player
+  function viewPlayer(id) {
+    const cat = listenCat(id);
+    if (!cat) return viewNotFound();
+    if (!L.cat || L.cat.id !== id) lStart(cat);
+    const cover = h("div", { class: "cover", "aria-hidden": "true" }, cat.emoji);
+    const prevP = h("p", { class: "lyr lyr-side" });
+    const nextP = h("p", { class: "lyr lyr-side" });
+    const curTa = h("p", { class: "lyr-ta", lang: "ta" });
+    const curTl = h("p", { class: "lyr-tl" });
+    const curTe = h("p", { class: "lyr-te", lang: "te" });
+    const curEn = h("p", { class: "lyr-en" });
+    const stages = ["te", "tas", "ta"].map((k) => h("span", { class: "stage", "data-k": k }, k === "te" ? "తెలుగు" : k === "tas" ? "Tamil · slow" : "Tamil · normal"));
+    const bar = h("span", { style: "width:0%" });
+    const count = h("span", { class: "small" });
+    const playBtn = icon("play", "ctl ctl-main", "Play", () => (L.playing ? lPause() : lPlay()));
+    const shuf = icon("shuffle", "ctl ctl-sm", "Shuffle", () => lSetShuffle(!L.shuffle));
+    const sleepBtn = h("button", { type: "button", class: "ctl ctl-sm ctl-sleep", onclick: () => lSleep({ 0: 15, 15: 30, 30: 60, 60: 0 }[L.sleepMin]) });
+    const slowBtn = h("button", { type: "button", class: "chip-toggle", onclick: () => { S.settings.lSlow = !S.settings.lSlow; save(); lRefreshSteps(); lEmit(); } });
+    const tOnly = h("button", { type: "button", class: "chip-toggle", onclick: () => { S.settings.lTamilOnly = !S.settings.lTamilOnly; save(); lRefreshSteps(); lEmit(); } });
+    const pauseBtns = ["short", "med", "long"].map((k) =>
+      h("button", { type: "button", class: "seg", "data-k": k, onclick: () => { S.settings.lPause = k; save(); lRefreshSteps(); lEmit(); } }, k === "med" ? "Medium" : k[0].toUpperCase() + k.slice(1)));
+    const root = h("section", { class: "player", style: catVars(cat) },
+      h("a", { class: "back", href: "#/listen" }, "← Playlists"),
+      cover,
+      h("div", { class: "player-title" }, h("b", {}, cat.name), h("span", {}, `${cat.ta} · ${cat.tl}`)),
+      h("div", { class: "lyrics", "aria-live": "off" }, prevP, curTa, curTl, curTe, curEn, nextP),
+      h("div", { class: "stages" }, stages),
+      h("div", { class: "prog" }, h("div", { class: "bar" }, bar), count),
+      h("div", { class: "controls" }, shuf, icon("prev", "ctl", "Previous sentence", lPrev), playBtn, icon("next", "ctl", "Next sentence", () => lNext(false)), sleepBtn),
+      h("div", { class: "opts" },
+        h("div", { class: "toggles" }, slowBtn, tOnly),
+        h("div", { class: "segs", role: "group", "aria-label": "Pause length" }, h("span", { class: "small" }, "Pauses"), pauseBtns)));
+    function update() {
+      const s = lCur();
+      const n = L.list.length;
+      const at = (d) => L.list[(L.i + d + n) % n];
+      prevP.textContent = n > 1 ? at(-1).ta : "";
+      nextP.textContent = n > 1 ? at(1).ta : "";
+      curTa.textContent = s.ta;
+      curTl.textContent = S.settings.showTl ? s.tl : "";
+      curTe.textContent = s.te || "";
+      curEn.textContent = s.en;
+      const k = (L.steps[L.step] || {}).kind;
+      root.dataset.stage = k === "gap" ? (root.dataset.stage || "") : k || "";
+      stages.forEach((el) => { el.hidden = (el.dataset.k === "te" && (S.settings.lTamilOnly || !s.te)) || (el.dataset.k === "tas" && !S.settings.lSlow); el.classList.toggle("on", el.dataset.k === root.dataset.stage); });
+      bar.style.width = `${((L.i + 1) / n) * 100}%`;
+      count.textContent = `${L.i + 1} / ${n}`;
+      setIcon(playBtn, L.playing ? "pause" : "play");
+      playBtn.setAttribute("aria-label", L.playing ? "Pause" : "Play");
+      root.classList.toggle("playing", L.playing);
+      shuf.classList.toggle("on", L.shuffle);
+      shuf.setAttribute("aria-pressed", String(L.shuffle));
+      sleepBtn.innerHTML = ICON.moon + (L.sleepMin ? `<small>${L.sleepMin}m</small>` : "");
+      sleepBtn.classList.toggle("on", !!L.sleepMin);
+      sleepBtn.setAttribute("aria-label", L.sleepMin ? `Sleep timer ${L.sleepMin} minutes` : "Sleep timer off");
+      slowBtn.textContent = S.settings.lSlow ? "Slow Tamil ✓" : "Slow Tamil";
+      slowBtn.setAttribute("aria-pressed", String(S.settings.lSlow));
+      tOnly.textContent = S.settings.lTamilOnly ? "Tamil only ✓" : "Tamil only";
+      tOnly.setAttribute("aria-pressed", String(S.settings.lTamilOnly));
+      pauseBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === S.settings.lPause)));
+    }
+    lListeners.add(update);
+    cleanup = () => lListeners.delete(update);
+    update();
+    return root;
+  }
+  // Mini player: stays at the bottom while you browse other tabs
+  const mini = document.getElementById("mini");
+  const miniBtn = h("button", { type: "button", class: "mini-btn", "aria-label": "Play", onclick: (e) => { e.stopPropagation(); L.playing ? lPause() : lPlay(); } });
+  const miniEmoji = h("span", { class: "mini-emoji", "aria-hidden": "true" });
+  const miniTa = h("b", { lang: "ta" });
+  const miniSub = h("small", {});
+  const miniOpen = h("a", { class: "mini-open", href: "#/listen" }, miniEmoji, h("span", { class: "mini-text" }, miniTa, miniSub));
+  mini.append(miniOpen, miniBtn);
+  function updateMini() {
+    const onPlayer = /^#\/listen\/./.test(location.hash);
+    mini.hidden = !L.cat || onPlayer;
+    document.body.classList.toggle("has-mini", !mini.hidden);
+    if (!L.cat) return;
+    const s = lCur();
+    miniOpen.href = `#/listen/${L.cat.id}`;
+    miniEmoji.textContent = (catById(s.cat) || L.cat).emoji;
+    miniTa.textContent = s.ta;
+    miniSub.textContent = s.te || s.en;
+    setIcon(miniBtn, L.playing ? "pause" : "play");
+    miniBtn.setAttribute("aria-label", L.playing ? "Pause" : "Play");
+    mini.style.cssText = catVars(L.cat);
+  }
+  lListeners.add(updateMini);
   // ---------- router ----------
   let cleanup = null;
   function render() {
     if (cleanup) { cleanup(); cleanup = null; }
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    const tab = parts[0] === "builder" ? "builder" : parts[0] === "me" ? "me" : "learn";
+    const tab = ["builder", "me", "listen"].includes(parts[0]) ? parts[0] : "learn";
     document.querySelectorAll(".tabbar a").forEach((a) => {
       if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -217,6 +480,7 @@
     let node;
     if (!parts.length) node = viewHome();
     else if (parts[0] === "builder") node = viewBuilder();
+    else if (parts[0] === "listen") node = parts[1] ? viewPlayer(parts[1]) : viewListen();
     else if (parts[0] === "me") node = viewMe();
     else if (parts[0] === "c" || parts[0] === "mix") {
       const cat = parts[0] === "mix" ? mixCategory() : catById(parts[1]);
@@ -231,6 +495,7 @@
       else node = viewNotFound();
     } else node = viewNotFound();
     view.append(node);
+    updateMini();
     window.scrollTo(0, 0);
     view.focus({ preventScroll: true });
   }
