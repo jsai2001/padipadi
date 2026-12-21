@@ -277,11 +277,16 @@ def build():
     add_derived_words(cats, glossary)
     known, words = coverage(cats, glossary)
     build.stats = f"; word meanings: {hand} words + {len(glossary) - hand} via endings, cover {known}/{words} taps ({known * 100 // words}%)"
-    # Motivation audios that are fully generated (mp3 + timing json), with their length in minutes.
+    # Motivation audios that are fully generated (mp3 + timing json), with their length in minutes,
+    # language -> {id: minutes}; English lives in audio/motivation/, others in audio/motivation/<lang>/.
     mot = {}
-    for j in sorted((ROOT / "audio" / "motivation").glob("*.json")):
-        if j.with_suffix(".mp3").exists():
-            mot[j.stem] = round(json.loads(j.read_text(encoding="utf-8"))["duration"] / 60)
+    for lang, folder in (("en", ROOT / "audio" / "motivation"), ("te", ROOT / "audio" / "motivation" / "te"), ("ta", ROOT / "audio" / "motivation" / "ta")):
+        found = {}
+        for j in sorted(folder.glob("*.json")):
+            if j.with_suffix(".mp3").exists():
+                found[j.stem] = round(json.loads(j.read_text(encoding="utf-8"))["duration"] / 60)
+        if found:
+            mot[lang] = found
     payload = {"categories": cats, "glossary": glossary, "motivation": mot}
     body = json.dumps(payload, ensure_ascii=False, indent=1)
     js = (

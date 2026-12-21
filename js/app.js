@@ -9,7 +9,7 @@
   // ---------- saved state ----------
   const KEY = "padipadi-v1";
   const DEFAULTS = {
-    settings: { theme: "light", showTl: true, showTe: true, adult: false, goal: 50, lTamilOnly: false, lSlow: true, lPause: "med" },
+    settings: { theme: "light", showTl: true, showTe: true, adult: false, goal: 50, lTamilOnly: false, lSlow: true, lPause: "med", mLang: "en" },
     xp: 0,
     days: {}, // day number -> XP earned that day
     streak: { count: 0, last: -1, best: 0 },
@@ -686,10 +686,26 @@
     { id: "money", title: "Money and career pressure", emoji: "📈", desc: "Build skill, steady progress", colors: ["#BBF7D0", "#15803D"] },
     { id: "consistency", title: "When motivation dies", emoji: "🔁", desc: "Show up on the boring days", colors: ["#FED7AA", "#9A3412"] },
   ];
-  // Only audios that build.py found generated (data.js "motivation": id -> minutes).
-  const BOOST = BOOST_ALL.filter((t) => (DATA.motivation || {})[t.id]).map((t) =>
-    Object.assign({}, t, { desc: `${t.desc} · ${DATA.motivation[t.id]} min` }));
-  const BQ = { audio: new Audio(), id: null, playing: false, meta: null };
+  // Audios that build.py found generated (data.js "motivation": lang -> {id: minutes}).
+  const M_LANGS = [["en", "English"], ["te", "తెలుగు"], ["ta", "தமிழ்"]];
+  const mMins = (lang, id) => ((DATA.motivation || {})[lang] || {})[id];
+  const mLangsFor = (id) => M_LANGS.filter(([l]) => mMins(l, id));
+  const mLang = (id) => (mMins(S.settings.mLang, id) ? S.settings.mLang : "en");
+  const mBase = (lang) => (lang === "en" ? "./audio/motivation/" : `./audio/motivation/${lang}/`);
+  const BOOST = BOOST_ALL.filter((t) => M_LANGS.some(([l]) => mMins(l, t.id)));
+  const bDesc = (t) => `${t.desc} · ${mMins(mLang(t.id), t.id) || mMins("en", t.id)} min`;
+  const BQ = { audio: new Audio(), id: null, lang: null, playing: false, meta: null };
+  // Point the player at one audio in one language (does not start playback).
+  function bLoad(id, lang) {
+    if (BQ.id === id && BQ.lang === lang) return;
+    BQ.id = id;
+    BQ.lang = lang;
+    BQ.meta = null;
+    BQ.playing = false;
+    BQ.audio.pause();
+    BQ.audio.src = `${mBase(lang)}${id}.mp3`;
+    fetch(`${mBase(lang)}${id}.json`).then((r) => r.json()).then((j) => { if (BQ.id === id && BQ.lang === lang) { BQ.meta = j; bEmit(); } }).catch(() => {});
+  }
   const bListeners = new Set();
   const bEmit = () => { bListeners.forEach((f) => f()); updateMini(); };
   const bItem = () => BOOST.find((t) => t.id === BQ.id);
@@ -703,13 +719,8 @@
   function bPlay(id) {
     if (L.playing) lPause();
     fPause();
-    if (BQ.id !== id) {
-      BQ.id = id;
-      BQ.meta = null;
-      BQ.audio.src = `./audio/motivation/${id}.mp3`;
-      fetch(`./audio/motivation/${id}.json`).then((r) => r.json()).then((j) => { if (BQ.id === id) { BQ.meta = j; bEmit(); } }).catch(() => {});
-      if (canSave()) saveClips([new URL(BQ.audio.src, location.href).href, new URL(`./audio/motivation/${id}.json`, location.href).href], () => {}).catch(() => {});
-    }
+    if (BQ.id !== id || BQ.lang !== mLang(id)) bLoad(id, mLang(id));
+    if (canSave()) saveClips([new URL(BQ.audio.src, location.href).href, new URL(`${mBase(BQ.lang)}${id}.json`, location.href).href], () => {}).catch(() => {});
     BQ.playing = true;
     BQ.audio.play().catch(() => { BQ.playing = false; bEmit(); toast("Couldn't play the audio. Tap play again."); });
     if ("mediaSession" in navigator) {
@@ -727,22 +738,33 @@
   BQ.audio.addEventListener("ended", () => { BQ.playing = false; bEmit(); });
   BQ.audio.addEventListener("timeupdate", () => bListeners.forEach((f) => f()));
   const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+  function langSwitch(langs, current, onPick) {
+    return h("div", { class: "lang-switch", role: "group", "aria-label": "Language" }, langs.map(([l, label]) =>
+      h("button", { type: "button", class: "lang-btn", lang: l, "aria-pressed": String(l === current), onclick: () => onPick(l) }, label)));
+  }
   function viewMotivation() {
+    const avail = M_LANGS.filter(([l]) => (DATA.motivation || {})[l]);
     return h("section", { class: "stack" },
       h("div", { class: "hero" },
         h("h1", {}, "Motivation 💪"),
         h("p", { class: "muted" }, "Pick what you're going through. About ten to fifteen minutes each: a calm voice over soft music, with the words on screen.")),
+      avail.length > 1 ? langSwitch(avail, S.settings.mLang, (l) => { S.settings.mLang = l; save(); render(); }) : null,
       BOOST.length ? h("div", { class: "album-grid" }, BOOST.map((t) =>
         h("a", { class: "album", href: `#/boost/${t.id}`, style: catVars(t) },
           h("span", { class: "album-emoji", "aria-hidden": "true" }, t.emoji),
-          h("span", { class: "album-text" }, h("b", {}, t.title), h("small", {}, t.desc)),
+          h("span", { class: "album-text" }, h("b", {}, t.title), h("small", {}, bDesc(t))),
           h("span", { class: "album-play", "aria-hidden": "true" }, "▶"))))
         : h("p", { class: "muted" }, "No audios yet. Run tools/gen_motivation.py, then python3 build.py."));
   }
   function viewBoost(id) {
     const item = BOOST.find((t) => t.id === id);
     if (!item) return viewNotFound();
-    if (BQ.id !== id) { BQ.id = id; BQ.meta = null; BQ.playing = false; BQ.audio.pause(); BQ.audio.src = `./audio/motivation/${id}.mp3`; fetch(`./audio/motivation/${id}.json`).then((r) => r.json()).then((j) => { if (BQ.id === id) { BQ.meta = j; bEmit(); } }).catch(() => {}); }
+    if (BQ.id !== id || BQ.lang !== mLang(id)) {
+      // Opened in a different language than the one loaded: switch, and keep playing if it was.
+      const was = BQ.playing && BQ.id === id;
+      bLoad(id, mLang(id));
+      if (was) setTimeout(() => bPlay(id), 0);
+    }
     const lines = h("div", { class: "boost-lines", "aria-live": "off" });
     const seek = h("input", { type: "range", class: "seek", min: "0", max: "1000", value: "0", "aria-label": "Seek", oninput: () => { if (BQ.audio.duration) BQ.audio.currentTime = (seek.value / 1000) * BQ.audio.duration; } });
     const cur = h("span", { class: "small" }, "0:00");
@@ -754,12 +776,20 @@
     const root = h("section", { class: "player boost-player", style: catVars(item) },
       h("a", { class: "back", href: "#/motivation" }, "← Motivation"),
       h("div", { class: "player-title" }, h("b", {}, `${item.emoji} ${item.title}`), h("span", {}, item.desc)),
+      mLangsFor(id).length > 1 ? langSwitch(mLangsFor(id), BQ.lang, (l) => {
+        const was = BQ.playing;
+        S.settings.mLang = l; save();
+        bLoad(id, l);
+        render();
+        if (was) bPlay(id);
+      }) : null,
       lines,
       h("div", { class: "prog" }, seek, h("div", { class: "seek-times" }, cur, tot)),
       h("div", { class: "controls boost-controls" }, back, playBtn, fwd));
     function update() {
       if (BQ.meta && shown !== BQ.meta) {
         shown = BQ.meta;
+        lines.lang = BQ.lang;
         lines.replaceChildren(...BQ.meta.paras.map((p) => h("p", { class: "boost-p" }, p.text)));
         active = -1;
       }

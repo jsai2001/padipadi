@@ -3,6 +3,8 @@
 Usage:
     python3 tools/gen_motivation.py start failed morning
     python3 tools/gen_motivation.py --all
+    python3 tools/gen_motivation.py --lang te --all     # Telugu (tools/motivation/te/)
+    python3 tools/gen_motivation.py --lang ta --all     # Tamil (tools/motivation/ta/)
 Needs `pip install edge-tts numpy scipy lameenc soundfile`, and the music beds already
 rendered (tools/gen_focus.py). Scripts live in tools/motivation/<id>.txt: one spoken line
 per text line; a blank line starts a new paragraph (a longer pause).
@@ -28,8 +30,9 @@ SCRIPTS = Path(__file__).resolve().parent / "motivation"
 OUT = ROOT / "audio" / "motivation"
 TMP = Path(tempfile.gettempdir()) / "padipadi-motivation"
 SR = 44100
-VOICE = "en-IN-PrabhatNeural"
-RATE = "+18%"
+# language -> (voice, rate). Telugu and Tamil words are longer, so they run a little slower.
+LANGS = {"en": ("en-IN-PrabhatNeural", "+18%"), "te": ("te-IN-MohanNeural", "+10%"), "ta": ("ta-IN-ValluvarNeural", "+10%")}
+VOICE, RATE = LANGS["en"]
 PITCH = "-2Hz"
 LEAD_IN, LINE_GAP, PARA_GAP, TAIL = 2.5, 0.35, 1.1, 5.0
 
@@ -77,8 +80,12 @@ def hp(x, fc):
     return sosfilt(butter(2, fc, "high", fs=SR, output="sos"), x)
 
 
-def build(name):
-    paras = [[l.strip() for l in block.splitlines() if l.strip()] for block in (SCRIPTS / f"{name}.txt").read_text(encoding="utf-8").split("\n\n")]
+def build(name, lang="en"):
+    global VOICE, RATE
+    VOICE, RATE = LANGS[lang]
+    src = SCRIPTS / f"{name}.txt" if lang == "en" else SCRIPTS / lang / f"{name}.txt"
+    out = OUT if lang == "en" else OUT / lang
+    paras = [[l.strip() for l in block.splitlines() if l.strip()] for block in src.read_text(encoding="utf-8").split("\n\n")]
     paras = [p for p in paras if p]
     TMP.mkdir(exist_ok=True)
     jobs, files = [], []
@@ -129,21 +136,26 @@ def build(name):
     fade[-fo:] = np.linspace(1, 0, fo)
     mix = np.stack([voice, voice]) + bed * duck * fade
     mix *= 0.9 / max(np.max(np.abs(mix)), 1e-9)
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     enc = lameenc.Encoder()
     enc.set_bit_rate(64)
     enc.set_in_sample_rate(SR)
     enc.set_channels(2)
     enc.set_quality(2)
     data = enc.encode((np.clip(mix.T, -1, 1) * 32767).astype("<i2").tobytes()) + enc.flush()
-    (OUT / f"{name}.mp3").write_bytes(data)
-    (OUT / f"{name}.json").write_text(json.dumps({"id": name, "duration": round(total, 1), "paras": marks}, ensure_ascii=False), encoding="utf-8")
-    print(f"{name}: {total / 60:.1f} min, {len(data) / 1e6:.1f} MB, {len(paras)} paragraphs")
+    (out / f"{name}.mp3").write_bytes(data)
+    (out / f"{name}.json").write_text(json.dumps({"id": name, "duration": round(total, 1), "paras": marks}, ensure_ascii=False), encoding="utf-8")
+    print(f"{lang}/{name}: {total / 60:.1f} min, {len(data) / 1e6:.1f} MB, {len(paras)} paragraphs")
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    lang = "en"
+    if "--lang" in args:
+        i = args.index("--lang")
+        lang = args[i + 1]
+        del args[i:i + 2]
     if not args:
         sys.exit(__doc__)
     for name in (list(BEDS) if "--all" in args else args):
-        build(name)
+        build(name, lang)

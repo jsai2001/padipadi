@@ -506,3 +506,13 @@ button.album { border: 0; cursor: pointer; text-align: left; font: inherit; }
 .boost-player .prog { justify-items: stretch; }
 .boost-controls { justify-content: center; gap: 1.6rem; }
 .skip { width: 3.4rem; font-weight: 800; font-size: 0.95rem; opacity: 0.85; }
+
+.lang-switch { display: inline-flex; gap: 0.3rem; padding: 0.25rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); justify-self: start; }
+.lang-btn { border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 0.4rem 0.9rem; border-radius: 999px; font: 600 0.85rem var(--font); }
+.lang-btn[lang="te"] { font-family: var(--telugu); }
+.lang-btn[lang="ta"] { font-family: var(--tamil); }
+.lang-btn[aria-pressed="true"] { background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: #fff; }
+.boost-player .lang-switch { justify-self: center; background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.15); }
+.boost-player .lang-btn { color: var(--ink); }
+.boost-lines[lang="te"] .boost-p { font-family: var(--telugu); }
+.boost-lines[lang="ta"] .boost-p { font-family: var(--tamil); }

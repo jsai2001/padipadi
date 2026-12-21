@@ -20085,15 +20085,41 @@ window.PP_DATA = {
   }
  },
  "motivation": {
-  "bigday": 15,
-  "burnout": 14,
-  "compare": 15,
-  "consistency": 14,
-  "failed": 14,
-  "grind": 14,
-  "low": 14,
-  "money": 14,
-  "morning": 13,
-  "start": 14
+  "en": {
+   "bigday": 15,
+   "burnout": 14,
+   "compare": 15,
+   "consistency": 14,
+   "failed": 14,
+   "grind": 14,
+   "low": 14,
+   "money": 14,
+   "morning": 13,
+   "start": 14
+  },
+  "te": {
+   "bigday": 17,
+   "burnout": 16,
+   "compare": 16,
+   "consistency": 15,
+   "failed": 15,
+   "grind": 16,
+   "low": 16,
+   "money": 16,
+   "morning": 14,
+   "start": 16
+  },
+  "ta": {
+   "bigday": 18,
+   "burnout": 17,
+   "compare": 18,
+   "consistency": 16,
+   "failed": 16,
+   "grind": 17,
+   "low": 17,
+   "money": 17,
+   "morning": 16,
+   "start": 17
+  }
  }
 };
